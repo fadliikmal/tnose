@@ -1,0 +1,14 @@
+# T-NOSE Sensor Configuration File
+# Generated on: 2025-08-14_10-45-35
+# Format: PIN=ENABLED,NAME,TYPE
+
+A0=1,MQ9,Custom
+A1=1,MQ4,Custom
+A2=1,TGS2602,Custom
+A3=1,MQ6,Custom
+A4=1,MQ5,Custom
+A5=1,TGS2620,Custom
+A6=1,MQ138,Custom
+A7=1,MQ3,Custom
+A8=1,TGS822,Custom
+A9=1,MQ7,Custom
