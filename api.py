@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 from flask import Flask, request, jsonify
+from flask_cors import CORS
 import joblib
 import pandas as pd
 import numpy as np
@@ -13,6 +14,7 @@ import base64
 from io import BytesIO
 
 app = Flask(__name__)
+CORS(app)  # Enable CORS untuk semua domain
 
 # Load models
 dir_path = os.path.dirname(os.path.realpath(__file__))
@@ -26,7 +28,7 @@ try:
     
     # Initialize SHAP explainer for both models
     # Feature names for 10 sensors
-    feature_names = [f'Sensor {i+1}' for i in range(10)]
+    feature_names = ['MQ9', 'MQ4', 'TGS2602', 'MQ6', 'MQ5', 'TGS2620', 'MQ138', 'MQ3', 'TGS822', 'MQ7']
     explainer_class = shap.Explainer(classifier)
     explainer_reg = shap.Explainer(regressor)
     print("SHAP explainers initialized!")
@@ -39,7 +41,10 @@ except Exception as e:
     explainer_reg = None
 
 # Feature names global variable
-feature_names = [f'Sensor {i+1}' for i in range(10)]
+feature_names = ['MQ9', 'MQ4', 'TGS2602', 'MQ6', 'MQ5', 'TGS2620', 'MQ138', 'MQ3', 'TGS822', 'MQ7']
+
+# Global variable untuk menyimpan prediksi terakhir
+last_prediction = None
 
 def get_label(x):
     """Convert numeric class to label"""
@@ -89,23 +94,22 @@ def sinkronisasi_tvc(kelas, tvc):
 @app.route('/predict', methods=['POST'])
 def predict():
     """
-    Endpoint untuk prediksi kualitas sampel
+    Endpoint untuk alat T-Nose - mengirim feature dan menerima prediksi
     
     Request JSON format:
     {
         "data": [[sensor1, sensor2, ..., sensor10]]
     }
     
-    Response JSON format:
+    Response JSON format (hanya nilai prediksi untuk alat):
     {
         "classification": "A/C/D/E/F",
-        "regression_value": float,
         "synchronized_value": float,
-        "timestamp": "YYYY-MM-DD HH:MM:SS"
+        "status": "success"
     }
     """
     try:
-        if not classifier or not regressor or not scaler:
+        if not classifier or not regressor or not scaler or not explainer_class or not explainer_reg:
             return jsonify({
                 'error': 'Models not loaded properly',
                 'status': 'error'
@@ -120,7 +124,7 @@ def predict():
                 'status': 'error'
             }), 400
         
-        # Convert to DataFrame
+        # Convert to numpy array
         input_data = np.array(data['data'])
         
         # Validate input shape (should be 10 sensors)
@@ -133,8 +137,13 @@ def predict():
         # Scale the data
         scaled_data = scaler.transform(input_data)
         
+        # Convert to DataFrame with feature names
+        scaled_df = pd.DataFrame(scaled_data, columns=feature_names)
+        
         # Classification prediction
-        class_pred = classifier.predict(scaled_data)[0]
+        class_pred = classifier.predict(scaled_df)[0]
+        class_proba = classifier.predict_proba(scaled_df)[0]
+        
         print(f"Raw classification prediction: {class_pred}, type: {type(class_pred)}")
         
         # Check if prediction is already a string label or numeric
@@ -146,21 +155,50 @@ def predict():
         print(f"Final classification label: {class_label}")
         
         # Regression prediction (TVC value)
-        tvc_pred = regressor.predict(scaled_data)[0]
+        tvc_pred = regressor.predict(scaled_df)[0]
         
         # Synchronize TVC with classification
         tvc_sync = sinkronisasi_tvc(class_label, tvc_pred)
         
-        # Prepare response
-        response = {
+        # Generate SHAP values untuk web monitoring (background process)
+        try:
+            shap_values_class = explainer_class.shap_values(scaled_df)
+            shap_values_reg = explainer_reg.shap_values(scaled_df)
+            
+            # Generate XAI HTML visualizations
+            xai_classification_html = generate_xai_classification_html(
+                shap_values_class, scaled_df.values, input_data[0], class_label, class_proba
+            )
+            xai_regression_html = generate_xai_regression_html(
+                shap_values_reg, scaled_df.values, input_data[0], tvc_sync
+            )
+        except Exception as e:
+            print(f"Warning: Failed to generate XAI: {str(e)}")
+            xai_classification_html = None
+            xai_regression_html = None
+        
+        # Simpan semua data untuk web monitoring
+        global last_prediction
+        last_prediction = {
+            'input_features': input_data[0].tolist(),
             'classification': class_label,
             'regression_value': float(tvc_pred),
             'synchronized_value': float(tvc_sync),
+            'xai_classification_html': xai_classification_html,
+            'xai_regression_html': xai_regression_html,
             'timestamp': datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
             'status': 'success'
         }
         
-        return jsonify(response), 200
+        # Response untuk alat (hanya prediksi)
+        device_response = {
+            'classification': class_label,
+            'regression_value': float(tvc_pred),
+            'synchronized_value': float(tvc_sync),
+            'status': 'success'
+        }
+        
+        return jsonify(device_response), 200
         
     except Exception as e:
         return jsonify({
@@ -182,6 +220,35 @@ def health():
         'models': models_status,
         'timestamp': datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     }), 200
+
+@app.route('/latest', methods=['GET'])
+def get_latest():
+    """
+    Endpoint untuk web monitoring - hanya GET data
+    
+    Response JSON format:
+    {
+        "input_features": [sensor1, sensor2, ...],
+        "classification": "A/C/D/E/F",
+        "regression_value": float,
+        "synchronized_value": float,
+        "xai_classification_html": "<html>...</html>",
+        "xai_regression_html": "<html>...</html>",
+        "timestamp": "YYYY-MM-DD HH:MM:SS",
+        "status": "success"
+    }
+    
+    Returns 404 if no prediction has been made yet.
+    """
+    global last_prediction
+    
+    if last_prediction is None:
+        return jsonify({
+            'error': 'No prediction data available yet',
+            'status': 'error'
+        }), 404
+    
+    return jsonify(last_prediction), 200
 
 @app.route('/test', methods=['POST'])
 def test():
@@ -241,105 +308,6 @@ def predict_internal(data):
         'regression_value': float(tvc_pred),
         'synchronized_value': float(tvc_sync)
     }
-
-@app.route('/predict_with_xai', methods=['POST'])
-def predict_with_xai():
-    """
-    Endpoint untuk prediksi dengan XAI (Explainable AI) untuk web monitoring
-    
-    Request JSON format:
-    {
-        "data": [[sensor1, sensor2, ..., sensor10]]
-    }
-    
-    Response JSON format:
-    {
-        "input_features": [sensor1, sensor2, ...],
-        "classification": "A/C/D/E/F",
-        "regression_value": float,
-        "synchronized_value": float,
-        "xai_classification_html": "<html>...</html>",
-        "xai_regression_html": "<html>...</html>",
-        "timestamp": "YYYY-MM-DD HH:MM:SS",
-        "status": "success"
-    }
-    """
-    try:
-        if not classifier or not regressor or not scaler or not explainer_class or not explainer_reg:
-            return jsonify({
-                'error': 'Models or explainers not loaded properly',
-                'status': 'error'
-            }), 500
-        
-        # Get data from request
-        data = request.get_json()
-        
-        if 'data' not in data:
-            return jsonify({
-                'error': 'Missing "data" field in request',
-                'status': 'error'
-            }), 400
-        
-        # Convert to numpy array
-        input_data = np.array(data['data'])
-        
-        # Validate input shape (should be 10 sensors)
-        if input_data.shape[1] != 10:
-            return jsonify({
-                'error': f'Expected 10 sensor values, got {input_data.shape[1]}',
-                'status': 'error'
-            }), 400
-        
-        # Scale the data
-        scaled_data = scaler.transform(input_data)
-        
-        # Classification prediction
-        class_pred = classifier.predict(scaled_data)[0]
-        
-        # Get prediction probabilities
-        class_proba = classifier.predict_proba(scaled_data)[0]
-        
-        # Check if prediction is already a string label or numeric
-        if isinstance(class_pred, (str, np.str_)):
-            class_label = str(class_pred)
-        else:
-            class_label = get_label(class_pred)
-        
-        # Regression prediction (TVC value)
-        tvc_pred = regressor.predict(scaled_data)[0]
-        
-        # Synchronize TVC with classification
-        tvc_sync = sinkronisasi_tvc(class_label, tvc_pred)
-        
-        # Generate SHAP values for classification
-        shap_values_class = explainer_class.shap_values(scaled_data)
-        
-        # Generate SHAP values for regression
-        shap_values_reg = explainer_reg.shap_values(scaled_data)
-        
-        # Generate XAI HTML visualizations
-        xai_classification_html = generate_xai_classification_html(shap_values_class, scaled_data, input_data[0], class_label, class_proba)
-        xai_regression_html = generate_xai_regression_html(shap_values_reg, scaled_data, input_data[0], tvc_sync)
-        
-        # Prepare response
-        response = {
-            'input_features': input_data[0].tolist(),
-            'classification': class_label,
-            'regression_value': float(tvc_pred),
-            'synchronized_value': float(tvc_sync),
-            'xai_classification_html': xai_classification_html,
-            'xai_regression_html': xai_regression_html,
-            'timestamp': datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-            'status': 'success'
-        }
-        
-        return jsonify(response), 200
-        
-    except Exception as e:
-        return jsonify({
-            'error': str(e),
-            'status': 'error'
-        }), 500
 
 def generate_xai_classification_html(shap_values_class, scaled_data, original_data, predicted_class, class_probabilities):
     """
@@ -585,10 +553,10 @@ if __name__ == '__main__':
     print(f"SHAP Explainer (Regression): {explainer_reg is not None}")
     print("="*50)
     print("\nEndpoints:")
-    print("  POST /predict - Main prediction endpoint (untuk alat)")
-    print("  POST /predict_with_xai - Prediction with XAI (untuk web monitoring)")
+    print("  POST /predict - Untuk alat T-Nose (kirim feature, terima prediksi)")
+    print("  GET  /latest  - Untuk web monitoring (terima feature, prediksi, dan XAI)")
     print("  GET  /health  - Health check")
-    # print("  POST /test    - Test with sample data")
+    print("  POST /test    - Test with sample data")
     print("=" * 50)
     print("\nStarting server on http://127.0.0.1:5000")
     print("Press CTRL+C to stop\n")
