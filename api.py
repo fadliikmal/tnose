@@ -5,8 +5,11 @@ import joblib
 import pandas as pd
 import numpy as np
 import os
+import html
 from datetime import datetime
 import shap
+import eli5
+from lime.lime_tabular import LimeTabularExplainer
 import matplotlib
 matplotlib.use('Agg')  # Non-interactive backend
 import matplotlib.pyplot as plt
@@ -172,10 +175,44 @@ def predict():
             xai_regression_html = generate_xai_regression_html(
                 shap_values_reg, scaled_df.values, input_data[0], tvc_sync
             )
+
+            # Generate ELI5 HTML visualizations
+            xai_eli5_classification_html = generate_xai_eli5(
+                scaled_df.values,
+                input_data[0],
+                task_type='classification',
+                predicted_class=class_label,
+                class_probabilities=class_proba
+            )
+            xai_eli5_regression_html = generate_xai_eli5(
+                scaled_df.values,
+                input_data[0],
+                task_type='regression',
+                prediction=tvc_sync
+            )
+
+            # Generate LIME HTML visualizations
+            xai_lime_classification_html = generate_xai_lime(
+                scaled_df.values,
+                input_data[0],
+                task_type='classification',
+                predicted_class=class_label,
+                class_probabilities=class_proba
+            )
+            xai_lime_regression_html = generate_xai_lime(
+                scaled_df.values,
+                input_data[0],
+                task_type='regression',
+                prediction=tvc_sync
+            )
         except Exception as e:
             print(f"Warning: Failed to generate XAI: {str(e)}")
             xai_classification_html = None
             xai_regression_html = None
+            xai_eli5_classification_html = None
+            xai_eli5_regression_html = None
+            xai_lime_classification_html = None
+            xai_lime_regression_html = None
         
         # Simpan semua data untuk web monitoring
         global last_prediction
@@ -186,6 +223,10 @@ def predict():
             'synchronized_value': float(tvc_sync),
             'xai_classification_html': xai_classification_html,
             'xai_regression_html': xai_regression_html,
+            'xai_eli5_classification_html': xai_eli5_classification_html,
+            'xai_eli5_regression_html': xai_eli5_regression_html,
+            'xai_lime_classification_html': xai_lime_classification_html,
+            'xai_lime_regression_html': xai_lime_regression_html,
             'timestamp': datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
             'status': 'success'
         }
@@ -249,6 +290,123 @@ def get_latest():
         }), 404
     
     return jsonify(last_prediction), 200
+
+@app.route('/xai/shap', methods=['GET'])
+def view_xai_shap():
+    """Render SHAP XAI HTML in browser."""
+    global last_prediction
+
+    if last_prediction is None:
+        return "<h3>No prediction data available yet. Run /predict first.</h3>", 404
+
+    class_html = last_prediction.get('xai_classification_html') or "<p>SHAP classification HTML not available.</p>"
+    reg_html = last_prediction.get('xai_regression_html') or "<p>SHAP regression HTML not available.</p>"
+    combined_html = f"""
+    <!DOCTYPE html>
+    <html>
+    <head>
+        <meta charset="UTF-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1.0">
+        <title>XAI SHAP</title>
+        <style>
+            body {{ font-family: Arial, sans-serif; margin: 0; padding: 16px; background: #f7f7f7; }}
+            h2 {{ margin: 0 0 16px 0; }}
+            .card {{ background: white; border-radius: 8px; padding: 12px; margin-bottom: 16px; box-shadow: 0 2px 8px rgba(0,0,0,0.08); }}
+            iframe {{ width: 100%; height: 700px; border: 0; border-radius: 6px; background: #fff; }}
+        </style>
+    </head>
+    <body>
+        <h2>XAI SHAP (Classification & Regression)</h2>
+        <div class="card">
+            <h3>Classification</h3>
+            <iframe srcdoc="{html.escape(class_html, quote=True)}"></iframe>
+        </div>
+        <div class="card">
+            <h3>Regression</h3>
+            <iframe srcdoc="{html.escape(reg_html, quote=True)}"></iframe>
+        </div>
+    </body>
+    </html>
+    """
+    return combined_html, 200
+
+@app.route('/xai/eli5', methods=['GET'])
+def view_xai_eli5():
+    """Render ELI5 XAI HTML in browser."""
+    global last_prediction
+
+    if last_prediction is None:
+        return "<h3>No prediction data available yet. Run /predict first.</h3>", 404
+
+    class_html = last_prediction.get('xai_eli5_classification_html') or "<p>ELI5 classification HTML not available.</p>"
+    reg_html = last_prediction.get('xai_eli5_regression_html') or "<p>ELI5 regression HTML not available.</p>"
+    combined_html = f"""
+    <!DOCTYPE html>
+    <html>
+    <head>
+        <meta charset="UTF-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1.0">
+        <title>XAI ELI5</title>
+        <style>
+            body {{ font-family: Arial, sans-serif; margin: 0; padding: 16px; background: #f7f7f7; }}
+            h2 {{ margin: 0 0 16px 0; }}
+            .card {{ background: white; border-radius: 8px; padding: 12px; margin-bottom: 16px; box-shadow: 0 2px 8px rgba(0,0,0,0.08); }}
+            iframe {{ width: 100%; height: 500px; border: 0; border-radius: 6px; background: #fff; }}
+        </style>
+    </head>
+    <body>
+        <h2>XAI ELI5 (Classification & Regression)</h2>
+        <div class="card">
+            <h3>Classification</h3>
+            <iframe srcdoc="{html.escape(class_html, quote=True)}"></iframe>
+        </div>
+        <div class="card">
+            <h3>Regression</h3>
+            <iframe srcdoc="{html.escape(reg_html, quote=True)}"></iframe>
+        </div>
+    </body>
+    </html>
+    """
+    return combined_html, 200
+
+@app.route('/xai/lime', methods=['GET'])
+def view_xai_lime():
+    """Render LIME XAI HTML in browser."""
+    global last_prediction
+
+    if last_prediction is None:
+        return "<h3>No prediction data available yet. Run /predict first.</h3>", 404
+
+    class_html = last_prediction.get('xai_lime_classification_html') or "<p>LIME classification HTML not available.</p>"
+    reg_html = last_prediction.get('xai_lime_regression_html') or "<p>LIME regression HTML not available.</p>"
+    combined_html = f"""
+    <!DOCTYPE html>
+    <html>
+    <head>
+        <meta charset="UTF-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1.0">
+        <title>XAI LIME</title>
+        <style>
+            body {{ font-family: Arial, sans-serif; margin: 0; padding: 16px; background: #f7f7f7; }}
+            h2 {{ margin: 0 0 16px 0; }}
+            .card {{ background: white; border-radius: 8px; padding: 12px; margin-bottom: 16px; box-shadow: 0 2px 8px rgba(0,0,0,0.08); }}
+            iframe {{ width: 100%; height: 500px; border: 0; border-radius: 6px; background: #fff; }}
+        </style>
+    </head>
+    <body>
+        <h2>XAI LIME (Classification & Regression)</h2>
+        <div class="card">
+            <h3>Classification</h3>
+            <iframe srcdoc="{html.escape(class_html, quote=True)}"></iframe>
+        </div>
+        <div class="card">
+            <h3>Regression</h3>
+            <iframe srcdoc="{html.escape(reg_html, quote=True)}"></iframe>
+        </div>
+    </body>
+    </html>
+    """
+    return combined_html, 200
 
 @app.route('/test', methods=['POST'])
 def test():
@@ -534,6 +692,283 @@ def generate_xai_regression_html(shap_values_reg, scaled_data, original_data, pr
         <body>
             <div class="error">
                 <h2>Error generating Regression XAI</h2>
+                <p>{str(e)}</p>
+            </div>
+        </body>
+        </html>
+        """
+        return error_html
+
+def generate_xai_eli5(scaled_data, original_data, task_type='classification', predicted_class=None, class_probabilities=None, prediction=None):
+    """
+    Generate HTML visualization for ELI5 XAI (Classification/Regression)
+
+    Args:
+        scaled_data: Scaled sensor data
+        original_data: Original sensor values
+        task_type: 'classification' or 'regression'
+        predicted_class: Predicted class label for classification
+        class_probabilities: Class probabilities array for classification
+        prediction: Final synchronized TVC prediction for regression
+
+    Returns:
+        str: HTML string containing ELI5 visualization
+    """
+    try:
+        eli5_local_html = ""
+        scaled_df = pd.DataFrame(scaled_data, columns=feature_names)
+
+        if eli5 is not None:
+            try:
+                if task_type == 'classification':
+                    target_names = [str(x) for x in getattr(classifier, 'classes_', [])]
+                    eli5_local = eli5.show_prediction(
+                        classifier,
+                        scaled_df.iloc[0],
+                        feature_names=feature_names,
+                        target_names=target_names if target_names else None,
+                        show_feature_values=True
+                    )
+                else:
+                    eli5_local = eli5.show_prediction(
+                        regressor,
+                        scaled_df.iloc[0],
+                        feature_names=feature_names,
+                        show_feature_values=True
+                    )
+                eli5_local_html = eli5_local.data
+            except Exception as e:
+                print(f"[ELI5 ERROR] {str(e)}")
+                eli5_local_html = "<p>ELI5 local explanation unavailable.</p>"
+        else:
+            eli5_local_html = "<p>ELI5 library unavailable.</p>"
+
+        if task_type == 'classification':
+            max_prob_class = predicted_class if predicted_class is not None else '-'
+            max_prob_value = None
+
+            if class_probabilities is not None and len(class_probabilities) > 0:
+                class_labels = ['A', 'C', 'D', 'E', 'F']
+                max_prob_idx = np.argmax(class_probabilities)
+                if max_prob_idx < len(class_labels):
+                    max_prob_class = class_labels[max_prob_idx]
+                max_prob_value = class_probabilities[max_prob_idx]
+
+            prob_text = f"{max_prob_value*100:.2f}%" if max_prob_value is not None else "-"
+
+            html_content = f"""
+            <!DOCTYPE html>
+            <html>
+            <head>
+                <meta charset="UTF-8">
+                <meta name="viewport" content="width=device-width, initial-scale=1.0">
+                <title>XAI ELI5 Classification</title>
+                <style>
+                    body {{
+                        margin: 0;
+                        padding: 20px;
+                        display: flex;
+                        flex-direction: column;
+                        justify-content: flex-start;
+                        align-items: center;
+                        min-height: 100vh;
+                        background-color: #ffffff;
+                        font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+                    }}
+                    .info-box {{
+                        background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+                        color: white;
+                        padding: 20px 40px;
+                        border-radius: 10px;
+                        margin-bottom: 20px;
+                        text-align: center;
+                        box-shadow: 0 4px 6px rgba(0,0,0,0.1);
+                    }}
+                    .class-label {{
+                        font-size: 42px;
+                        font-weight: bold;
+                        margin: 0;
+                    }}
+                    .probability {{
+                        font-size: 22px;
+                        margin: 10px 0 0 0;
+                        opacity: 0.95;
+                    }}
+                    .eli5-container {{
+                        width: 100%;
+                        max-width: 1200px;
+                        background: #fff;
+                        border-radius: 8px;
+                        box-shadow: 0 2px 8px rgba(0,0,0,0.08);
+                        padding: 16px;
+                        box-sizing: border-box;
+                    }}
+                </style>
+            </head>
+            <body>
+                <div class="info-box">
+                    <p class="class-label">Kelas {max_prob_class}</p>
+                    <p class="probability">Probabilitas: {prob_text}</p>
+                </div>
+                <div class="eli5-container">
+                    {eli5_local_html}
+                </div>
+            </body>
+            </html>
+            """
+        else:
+            pred_text = f"{float(prediction):.4f}" if prediction is not None else "-"
+
+            html_content = f"""
+            <!DOCTYPE html>
+            <html>
+            <head>
+                <meta charset="UTF-8">
+                <meta name="viewport" content="width=device-width, initial-scale=1.0">
+                <title>XAI ELI5 Regression</title>
+                <style>
+                    body {{
+                        margin: 0;
+                        padding: 20px;
+                        display: flex;
+                        flex-direction: column;
+                        justify-content: flex-start;
+                        align-items: center;
+                        min-height: 100vh;
+                        background-color: #ffffff;
+                        font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+                    }}
+                    .eli5-container {{
+                        width: 100%;
+                        max-width: 1200px;
+                        background: #fff;
+                        border-radius: 8px;
+                        box-shadow: 0 2px 8px rgba(0,0,0,0.08);
+                        padding: 16px;
+                        box-sizing: border-box;
+                        display: flex;
+                        justify-content: center;
+                        align-items: flex-start;
+                        overflow-x: auto;
+                    }}
+                    .eli5-content {{
+                        display: inline-block;
+                        text-align: left;
+                        margin: 0 auto;
+                    }}
+                    .eli5-content * {{
+                        float: none !important;
+                    }}
+                    .eli5-content table {{
+                        margin-left: auto !important;
+                        margin-right: auto !important;
+                    }}
+                </style>
+            </head>
+            <body>
+                <div class="eli5-container">
+                    <div class="eli5-content">
+                        {eli5_local_html}
+                    </div>
+                </div>
+            </body>
+            </html>
+            """
+
+        return html_content
+
+    except Exception as e:
+        error_html = f"""
+        <!DOCTYPE html>
+        <html>
+        <head>
+            <title>XAI ELI5 Error</title>
+            <style>
+                body {{ font-family: Arial, sans-serif; padding: 20px; }}
+                .error {{ color: red; background-color: #fee; padding: 15px; border-radius: 5px; }}
+            </style>
+        </head>
+        <body>
+            <div class="error">
+                <h2>Error generating ELI5 XAI ({task_type})</h2>
+                <p>{str(e)}</p>
+            </div>
+        </body>
+        </html>
+        """
+        return error_html
+
+def generate_xai_lime(scaled_data, original_data, task_type='classification', predicted_class=None, class_probabilities=None, prediction=None):
+    """
+    Generate HTML visualization for LIME XAI (Classification/Regression)
+
+    Args:
+        scaled_data: Scaled sensor data
+        original_data: Original sensor values
+        task_type: 'classification' or 'regression'
+        predicted_class: Predicted class label for classification
+        class_probabilities: Class probabilities array for classification
+        prediction: Final synchronized TVC prediction for regression
+
+    Returns:
+        str: HTML string containing LIME visualization
+    """
+    try:
+        n_features = len(feature_names)
+        rng = np.random.default_rng(42)
+
+        # Runtime ini tidak menyimpan data latih, jadi gunakan background data
+        # sintetis pada space terstandarisasi agar LIME tetap bisa bekerja.
+        lime_training_data = rng.normal(loc=0.0, scale=1.0, size=(500, n_features))
+        instance_to_explain = scaled_data[0]
+
+        if task_type == 'classification':
+            class_names = [str(x) for x in getattr(classifier, 'classes_', ['A', 'C', 'D', 'E', 'F'])]
+            explainer = LimeTabularExplainer(
+                training_data=lime_training_data,
+                feature_names=feature_names,
+                class_names=class_names,
+                mode='classification'
+            )
+
+            explanation = explainer.explain_instance(
+                data_row=instance_to_explain,
+                predict_fn=classifier.predict_proba,
+                num_features=10,
+                top_labels=1
+            )
+
+            predicted_class_index = explanation.top_labels[0]
+            return explanation.as_html(labels=[predicted_class_index])
+
+        explainer = LimeTabularExplainer(
+            training_data=lime_training_data,
+            feature_names=feature_names,
+            mode='regression'
+        )
+
+        explanation = explainer.explain_instance(
+            data_row=instance_to_explain,
+            predict_fn=regressor.predict,
+            num_features=10
+        )
+
+        return explanation.as_html()
+
+    except Exception as e:
+        error_html = f"""
+        <!DOCTYPE html>
+        <html>
+        <head>
+            <title>XAI LIME Error</title>
+            <style>
+                body {{ font-family: Arial, sans-serif; padding: 20px; }}
+                .error {{ color: red; background-color: #fee; padding: 15px; border-radius: 5px; }}
+            </style>
+        </head>
+        <body>
+            <div class="error">
+                <h2>Error generating LIME XAI ({task_type})</h2>
                 <p>{str(e)}</p>
             </div>
         </body>

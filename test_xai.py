@@ -6,7 +6,7 @@ import requests
 import json
 
 # URL endpoint
-url = "http://127.0.0.1:5000/predict_with_xai"
+url = "http://127.0.0.1:5000/predict"
 
 # Data test (contoh sensor values)
 test_data = {
