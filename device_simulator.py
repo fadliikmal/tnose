@@ -29,24 +29,24 @@ class TNoseDeviceSimulator:
         Generate random sensor data yang mirip dengan data real
         
         Args:
-            quality_level: 'A', 'C', 'D', 'E', 'F', atau 'random'
+            quality_level: 'A', 'B', 'C', 'D', 'E', atau 'random'
         
         Returns:
             List of 10 sensor values (MQ9, MQ4, TGS2602, MQ6, MQ5, TGS2620, MQ138, MQ3, TGS822, MQ7)
         """
-        # Base patterns untuk tiap kualitas
+        # Base patterns untuk tiap kualitas (dari data training real)
         # Urutan: [MQ9, MQ4, TGS2602, MQ6, MQ5, TGS2620, MQ138, MQ3, TGS822, MQ7]
         patterns = {
-            'A': [200, 190, 100, 180, 350, 60, 320, 150, 35, 25],
-            'C': [244, 231, 118, 218, 424, 75, 398, 182, 43, 32],
-            'D': [280, 260, 140, 240, 460, 85, 420, 200, 50, 38],
-            'E': [320, 290, 160, 270, 500, 95, 460, 230, 60, 45],
-            'F': [380, 340, 190, 310, 580, 110, 530, 270, 75, 55]
+            'A': [156, 269, 84, 167, 429, 72, 401, 150, 30, 198],   # Row 352
+            'B': [224, 282, 89, 230, 433, 103, 407, 171, 32, 192],  # Row 1748
+            'C': [225, 281, 89, 228, 434, 102, 408, 171, 31, 193],  # Row 1759
+            'D': [227, 276, 81, 234, 432, 101, 402, 166, 30, 117],  # Row 2350
+            'E': [244, 274, 88, 241, 434, 89, 406, 169, 30, 64]     # Row 2244
         }
         
         # Pilih pattern
         if quality_level == 'random':
-            quality_level = random.choice(['A', 'C', 'D', 'E', 'F'])
+            quality_level = random.choice(['A', 'B', 'C', 'D', 'E'])
         
         base_pattern = patterns.get(quality_level, patterns['C'])
         
@@ -147,7 +147,7 @@ class TNoseDeviceSimulator:
         
         Args:
             interval: Interval waktu antar pengiriman (detik)
-            quality_pattern: Pattern kualitas ('random', 'A', 'C', 'D', 'E', 'F', atau list)
+            quality_pattern: Pattern kualitas ('random', 'A', 'B', 'C', 'D', 'E', atau list)
             max_iterations: Maksimal iterasi (None = unlimited)
         """
         self.running = True
@@ -258,8 +258,8 @@ def main():
         print("\nGenerate sensor data? (y/n)")
         gen = input().strip().lower()
         if gen == 'y':
-            quality = input("Quality level (A/C/D/E/F/random): ").strip().upper()
-            if quality not in ['A', 'C', 'D', 'E', 'F']:
+            quality = input("Quality level (A/B/C/D/E/random): ").strip().upper()
+            if quality not in ['A', 'B', 'C', 'D', 'E']:
                 quality = 'random'
             simulator.run_single(quality_level=quality)
         else:
@@ -278,16 +278,16 @@ def main():
         simulator.run_continuous(interval=interval, quality_pattern='random', max_iterations=max_iter)
     
     elif choice == '3':
-        # Pattern A -> C -> D -> E -> F
+        # Pattern A -> B -> C -> D -> E
         interval = int(input("Interval (detik, default 5): ") or "5")
-        pattern = ['A', 'C', 'D', 'E', 'F']
+        pattern = ['A', 'B', 'C', 'D', 'E']
         simulator.run_continuous(interval=interval, quality_pattern=pattern, max_iterations=None)
     
     elif choice == '4':
         # Custom
         interval = int(input("Interval (detik): "))
-        quality = input("Quality pattern (A/C/D/E/F/random): ").strip().upper()
-        if quality not in ['A', 'C', 'D', 'E', 'F']:
+        quality = input("Quality pattern (A/B/C/D/E/random): ").strip().upper()
+        if quality not in ['A', 'B', 'C', 'D', 'E']:
             quality = 'random'
         max_iter = input("Max iterations (kosongkan untuk unlimited): ").strip()
         max_iter = int(max_iter) if max_iter else None
